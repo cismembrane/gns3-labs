@@ -168,7 +168,7 @@ pip install -r requirements.txt
 ansible-galaxy collection install -r requirements.yml
 ```
 
-### Provision the management interfaces
+### 4. Provision the management interfaces
 
 Load the GNS3 project file and start the routers. Provision the management interfaces and issue the appropriate commands for SSH access.
 
@@ -240,13 +240,13 @@ login local
 crypto key generate rsa modulus 1024
 ```
 
-### 3. Populate the ring
+### 5. Populate the ring
 
 ```bash
 python3 scripts/populate-netbox.py
 ```
 
-### 4. Check the dynamic inventory
+### 6. Check the dynamic inventory
 
 ```bash
 ansible-inventory --graph
@@ -254,14 +254,14 @@ ansible-inventory --graph
 
 You should see `R1`–`R4` in a `routers` group.
 
-### 5. Render
+### 7. Render
 
 ```bash
 python3 scripts/export-netbox.py
 ansible-playbook render.yml
 ```
 
-### 6. Deploy and verify
+### 8. Deploy and verify
 
 Before the next step, we are going to create the tap nodes with a script:
 
@@ -276,7 +276,7 @@ ansible-playbook deploy.yml
 ansible-playbook verify.yml
 ```
 
-### 7. Check for drift
+### 9. Check for drift
 
 ```bash
 ansible-playbook drift.yml
