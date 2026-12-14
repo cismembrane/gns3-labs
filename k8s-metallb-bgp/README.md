@@ -111,7 +111,6 @@ k8s-metallb-bgp/
 │   ├── setup-client-netns.sh # test client netns behind R3 (tap3/Cloud4)
 │   ├── install-k3s.sh       # k3s + Helm + MetalLB chart
 │   ├── bootstrap-routers.py # console bootstrap via the GNS3 API
-│   └── failover.sh          # per-second VIP curl loop from the client netns
 ├── images/
 │   ├── gns3-topology.png            # topology canvas
 │   ├── show-ip-bgp-summary-r1.png   # R1 sessions incl. MetalLB peer
@@ -230,7 +229,7 @@ sudo ip netns exec client curl http://172.16.10.10   # alternates between pod ho
 sudo ip netns exec client curl http://172.16.10.20
 ```
 
-To watch continuity through a failover test, run a monitoring loop that prints the responding pod hostname each second (it also demonstrates the pod alternation claim above):
+To watch continuity through a failover test, run a monitoring loop that prints the responding pod hostname each second:
 
 ```bash
 sudo ip netns exec client bash -c '

@@ -58,8 +58,6 @@ def main():
                 entry = vtysh_json(router, f"show bgp ipv4 unicast {vip} json")
                 check(bool(entry.get("paths")), f"{router}: has BGP entry for {vip}")
 
-        # r3 is two AS hops out in both directions; every path for the whoami
-        # VIP must originate from the MetalLB AS.
         entry = vtysh_json("r3", f"show bgp ipv4 unicast {SERVICE_VIPS[0]} json")
         paths = entry.get("paths", [])
         origin_ok = paths and all(
