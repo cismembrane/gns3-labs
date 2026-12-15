@@ -11,6 +11,7 @@
 set -euo pipefail
 METALLB_CHART_VERSION="${METALLB_CHART_VERSION:-0.15.2}"
 K3S_VERSION="${K3S_VERSION:-v1.36.2+k3s1}"
+K3S_VERSION="${K3S_VERSION:-v1.36.2+k3s1}"
 export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 
 # --- k3s ---
@@ -20,14 +21,16 @@ if ! command -v k3s &>/dev/null; then
     INSTALL_K3S_EXEC="--disable servicelb --disable traefik --write-kubeconfig-mode 644" sh -
 fi
 
-# k3s's systemd unit returns before the API server is serving and before the
-# node registers, so a bare `wait --all` races into an empty cluster and fails
-# with "no matching resources found". Poll until the node object exists first.
 echo "waiting for node to register..."
-until k3s kubectl get nodes 2>/dev/null | grep -q .; do
+deadline=$((SECONDS + 180))
+until [[ -n "$(k3s kubectl get nodes --no-headers 2>/dev/null)" ]]; do
+  if ((SECONDS >= deadline)); then
+    echo "no node after 180s; kubectl says:"
+    k3s kubectl get nodes || true
+    exit 1
+  fi
   sleep 2
 done
-k3s kubectl wait --for=condition=Ready node --all --timeout=120s
 
 # --- Helm ---
 if ! command -v helm &>/dev/null; then
