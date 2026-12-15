@@ -1,10 +1,10 @@
 # Kubernetes MetalLB BGP Lab
 
-A single-node k3s cluster advertises Kubernetes LoadBalancer services into a four-router eBGP ring using MetalLB in BGP mode. The cluster runs as AS 65100 and peers with two routers (R1 and R4) over redundant uplinks. Each service is announced as a /32 host route and propagates across the ring through normal eBGP. Shutting down either uplink reroutes traffic over the surviving path with no change to the cluster. The failover happens entirely in the routing layer.
+A single-node k3s cluster advertises Kubernetes LoadBalancer services into a four-router eBGP ring using MetalLB in BGP mode. The cluster runs as AS 65100 and peers with R1 and R4 over redundant uplinks. Each service is announced as a /32 host route and propagates across the ring through eBGP. Shutting down either uplink reroutes traffic over the surviving path with no change to the cluster. The failover happens entirely in the routing layer.
 
 The lab is built two ways from the same addressing and BGP design: a full **GNS3 / Cisco IOSv** topology configured with Ansible, and a headless **containerlab / FRR** variant.
 
-![GNS3 topology](images/gns3-topology.png)
+![Topology](images/topology.png)
 
 ---
 
@@ -14,32 +14,13 @@ This lab builds the routing layer underneath a bare-metal Kubernetes `LoadBalanc
 
 ## Architecture
 
-The four routers form an eBGP ring, each in its own AS (65001–65004). The k3s host attaches to R1 and R4 over two transit links and runs MetalLB as AS 65100. MetalLB opens one eBGP session to each of R1 and R4 and advertises every `LoadBalancer` service IP as a /32. R2 and R3 never peer with the cluster directly. They learn the service routes through standard eBGP propagation around the ring.
+The four routers form an eBGP ring, each in its own AS (65001–65004). The k3s host attaches to R1 and R4 over two transit links and runs MetalLB as AS 65100. MetalLB opens one eBGP session to each of R1 and R4 and advertises every `LoadBalancer` service IP as a /32. R2 is peered with R1 and R3, and R3 is peered with R2 and R4.
 
 R1's session table shows all three neighbors up, with the MetalLB session (`10.0.5.5`, AS 65100) delivering the two service /32s:
 
 ![show ip bgp summary on R1](images/show-ip-bgp-summary-r1.png)
 
-```mermaid
-graph TD
-    subgraph Ring["eBGP Ring"]
-        R1["R1<br/>AS 65001"]
-        R2["R2<br/>AS 65002"]
-        R3["R3<br/>AS 65003"]
-        R4["R4<br/>AS 65004"]
-        R1 ---|10.0.1.0/29| R2
-        R2 ---|10.0.2.0/29| R3
-        R3 ---|10.0.3.0/29| R4
-        R4 ---|10.0.4.0/29| R1
-    end
-
-    K3S["k3s node + MetalLB<br/>AS 65100<br/>pool 172.16.10.0/24"]
-    R1 ---|"10.0.5.0/29 · eBGP, VIPs as /32"| K3S
-    R4 ---|"10.0.6.0/29 · eBGP, VIPs as /32"| K3S
-
-    CLIENT["test client<br/>(netns, no BGP)"]
-    R3 ---|10.0.7.0/29| CLIENT
-```
+![GNS3 Topology](images/gns3-topology.png)
 
 **Data flow.** The test client (attached to tap3) sends traffic toward a service VIP. The client lives in its own namespace deliberately: curl run on the k3s node itself is DNAT'd to the pod by kube-proxy's nat `OUTPUT` rules before routing ever happens, so node-local traffic proves nothing. Namespace traffic enters at R3 and forwards normally, as the BGP best path. Inbound traffic enters the cluster through whichever edge router sits on the shortest AS path from its entry point: R1 for traffic arriving at R1 or R2, R4 for traffic arriving at R3 or R4. No routing policy prefers one uplink over the other for inbound traffic. On the node, kube-proxy DNATs the VIP to a backing pod. Return traffic follows static host routes that prefer the R1 uplink. That preference applies to replies only, and it covers host-side TAP loss rather than R1 failure, as noted in `scripts/setup-taps.sh`.
 
@@ -254,11 +235,11 @@ R4(config-if)# shutdown          # R4 re-advertises via R1: R3 sees 65004 65001 
 R4(config-if)# no shutdown       # MetalLB session re-establishes; R3 best path returns to 65004 65100
 ```
 
-When the interface goes down, BGP fast external fallover drops the MetalLB session immediately. R4 already holds a backup path to the VIP through R1, so it converges as soon as its local best-path calculation reruns, and the client's forwarding path (R3 → R4 → R1 → node) repairs. The curl loop shows a brief gap at most. R3 learns the new 65004 65001 65100 path within the eBGP advertisement interval, but its next hop stays the same throughout, so the lag in R3's table never touches the data plane. Since the loop runs from the client netns, a real forwarding break prints as FAIL lines. A node-local curl would pass no matter what; this test can fail, and that is the point of running it.
+When the interface goes down, BGP fast external failover drops the MetalLB session immediately. R4 already holds a backup path to the VIP through R1, so it converges as soon as its local best-path calculation reruns, and the client's forwarding path (R3 → R4 → R1 → node) repairs. The curl loop shows a brief gap at most. R3 learns the new 65004 65001 65100 path within the eBGP advertisement interval, but its next hop stays the same throughout, so the lag in R3's table never touches the data plane. Since the loop runs from the client netns, a real forwarding break prints as FAIL lines. A node-local curl would pass no matter what; this test can fail, and that is the point of running it.
 
 ![R3 during failover: both paths three hops, best held by oldest external](images/show-ip-bgp-r3-after-shutdown.png)
 
-In this capture, R4's GigabitEthernet0/5 was shut down at approximately 15:06:04. The curl loop continued without a missed response: R4 rerouted through R1 and the client never saw a gap at the loop's probe resolution (one probe per second, up to 3s between probes including request timeout). At approximately 15:06:29, R1's GigabitEthernet0/5 was also shut down, removing the cluster's last uplink, and the loop began printing FAIL. The first event is the failover working; the second confirms the loop detects a genuine forwarding break rather than passing unconditionally.
+In this capture, R4's GigabitEthernet0/5 was shut down at approximately 15:06:04. The curl loop continued without a missed response: R4 rerouted through R1 and the client never saw a gap at the loop's probe resolution. Shortly after 15:06:29, R1's GigabitEthernet0/5 was also shut down, removing the cluster's last uplink, and the loop began printing FAIL. The first event is the failover working; the second confirms the loop detects a genuine forwarding break rather than passing unconditionally.
 
 ![Curl loop failure demonstrated](images/curl-loop-failure.png)
 
