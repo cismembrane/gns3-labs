@@ -38,6 +38,19 @@ wait_for_ssh() {
   done
 }
 
+purge_router_host_keys() {
+  # Every rebuild runs `crypto key generate rsa` on fresh routers, so any
+  # known_hosts entry from a previous build is stale and paramiko rejects it
+  # as a host key mismatch. Clear the entries so the first Ansible connection
+  # records the current keys. Runs in the routers stage so --from routers
+  # gets it too.
+  local ip
+  for ip in 192.168.0.{1..4}; do
+    ssh-keygen -R "$ip" >/dev/null 2>&1 || true
+  done
+  echo "cleared known_hosts entries for 192.168.0.1-4"
+}
+
 if run_stage taps; then
   ./scripts/setup-taps.sh
   ./scripts/setup-client-netns.sh
@@ -53,6 +66,7 @@ if run_stage bootstrap; then
 fi
 
 if run_stage routers; then
+  purge_router_host_keys
   ansible-playbook deploy.yml
   echo "waiting 45s for BGP convergence"
   sleep 45
